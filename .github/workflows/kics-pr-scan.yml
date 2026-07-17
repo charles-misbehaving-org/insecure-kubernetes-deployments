@@ -40,43 +40,61 @@ jobs:
 
     steps:
       # ------------------------------------------------------------------
-      # 1. Install KICS binary + bundled query library from GitHub releases
+      # 1. Install KICS binary and queries
+      #    The binary release tarball contains only the binary itself;
+      #    queries (Rego files) live in the source repo and must be fetched
+      #    separately via a sparse git clone at the matching version tag.
       # ------------------------------------------------------------------
       - name: Install KICS
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # Resolve latest release and find the linux amd64 tarball asset URL.
-          ASSET_URL=$(curl -sSf \
+          # Fetch latest release metadata once and reuse it.
+          RELEASE_JSON=$(curl -sSf \
             -H "Authorization: Bearer $GH_TOKEN" \
             -H "Accept: application/vnd.github+json" \
-            "https://api.github.com/repos/Checkmarx/kics/releases/latest" \
-            | python3 -c "
+            "https://api.github.com/repos/Checkmarx/kics/releases/latest")
+
+          TAG=$(echo "$RELEASE_JSON" | python3 -c \
+            "import json,sys; print(json.load(sys.stdin)['tag_name'])")
+
+          ASSET_URL=$(echo "$RELEASE_JSON" | python3 -c "
           import json, sys
           data = json.load(sys.stdin)
-          assets = data.get('assets', [])
           url = next(
-              (a['browser_download_url'] for a in assets
+              (a['browser_download_url'] for a in data.get('assets', [])
                if 'linux' in a['name'].lower()
                and 'amd64' in a['name'].lower()
                and a['name'].endswith('.tar.gz')),
               None,
           )
           if not url:
-              sys.exit('ERROR: no linux amd64 tar.gz asset found in KICS latest release')
+              sys.exit('ERROR: no linux amd64 tar.gz asset found')
           print(url)
           ")
 
-          echo "Downloading KICS from: $ASSET_URL"
+          echo "Installing KICS ${TAG}"
+
+          # --- Binary ---
           curl -sSL "$ASSET_URL" -o /tmp/kics.tar.gz
           mkdir -p /opt/kics
           tar -xzf /tmp/kics.tar.gz -C /opt/kics
           export PATH="/opt/kics:$PATH"
           echo "/opt/kics" >> "$GITHUB_PATH"
-          echo "KICS_QUERIES_PATH=/opt/kics/assets/queries" >> "$GITHUB_ENV"
 
-          # Smoke-test (PATH already updated above for this step)
+          # --- Queries (not bundled in the binary tarball) ---
+          # Sparse-clone only assets/queries at the exact matching tag.
+          git clone --depth=1 --filter=blob:none --sparse \
+            --branch "$TAG" \
+            https://github.com/Checkmarx/kics.git /opt/kics-queries
+          git -C /opt/kics-queries sparse-checkout set assets/queries assets/libraries
+
+          echo "KICS_QUERIES_PATH=/opt/kics-queries/assets/queries" >> "$GITHUB_ENV"
+
+          # Smoke-test
           kics version
+          echo "Queries: $(ls /opt/kics-queries/assets/queries | wc -l) platforms loaded"
+
 
       # ------------------------------------------------------------------
       # 2. Check out both branches into separate directories
