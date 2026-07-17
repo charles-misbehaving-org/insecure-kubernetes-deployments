@@ -97,8 +97,14 @@ jobs:
 
 
       # ------------------------------------------------------------------
-      # 2. Check out both branches into separate directories
+      # 2. Check out repo for workflow scripts, then both branches for scanning
       # ------------------------------------------------------------------
+      - name: Checkout PR branch (workspace root — for .github/scripts)
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+
       - name: Checkout base branch
         uses: actions/checkout@v4
         with:
@@ -106,7 +112,7 @@ jobs:
           path: base-branch
           fetch-depth: 1
 
-      - name: Checkout PR branch
+      - name: Checkout PR branch (scan target)
         uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
