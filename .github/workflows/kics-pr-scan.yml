@@ -46,7 +46,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # Resolve latest release and find the linux x64 tarball asset URL.
+          # Resolve latest release and find the linux amd64 tarball asset URL.
           ASSET_URL=$(curl -sSf \
             -H "Authorization: Bearer $GH_TOKEN" \
             -H "Accept: application/vnd.github+json" \
@@ -58,12 +58,12 @@ jobs:
           url = next(
               (a['browser_download_url'] for a in assets
                if 'linux' in a['name'].lower()
-               and 'x64' in a['name'].lower()
+               and 'amd64' in a['name'].lower()
                and a['name'].endswith('.tar.gz')),
               None,
           )
           if not url:
-              sys.exit('ERROR: no linux x64 tar.gz asset found in KICS latest release')
+              sys.exit('ERROR: no linux amd64 tar.gz asset found in KICS latest release')
           print(url)
           ")
 
