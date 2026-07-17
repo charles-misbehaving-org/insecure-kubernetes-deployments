@@ -71,10 +71,11 @@ jobs:
           curl -sSL "$ASSET_URL" -o /tmp/kics.tar.gz
           mkdir -p /opt/kics
           tar -xzf /tmp/kics.tar.gz -C /opt/kics
+          export PATH="/opt/kics:$PATH"
           echo "/opt/kics" >> "$GITHUB_PATH"
           echo "KICS_QUERIES_PATH=/opt/kics/assets/queries" >> "$GITHUB_ENV"
 
-          # Smoke-test
+          # Smoke-test (PATH already updated above for this step)
           kics version
 
       # ------------------------------------------------------------------
