@@ -34,9 +34,9 @@ jobs:
     runs-on: ubuntu-latest
 
     env:
-      KICS_EXCLUDE_PATHS: ".git,tests,test,vendor,node_modules"
-      KICS_MIN_SEVERITY:  "INFO"
-      KICS_EXTRA_FLAGS:   ""
+      KICS_EXCLUDE_PATHS:     ".git,tests,test,vendor,node_modules"
+      KICS_EXCLUDE_SEVERITIES: ""   # e.g. "TRACE,INFO" to suppress low-noise levels
+      KICS_EXTRA_FLAGS:        ""
 
     steps:
       # ------------------------------------------------------------------
@@ -108,7 +108,7 @@ jobs:
             --output-path /tmp/kics-base \
             --output-name results \
             --exclude-paths "$KICS_EXCLUDE_PATHS" \
-            --min-severity "$KICS_MIN_SEVERITY" \
+            ${KICS_EXCLUDE_SEVERITIES:+--exclude-severities "$KICS_EXCLUDE_SEVERITIES"} \
             --disable-full-descriptions \
             --no-progress \
             --ci \
@@ -133,7 +133,7 @@ jobs:
             --output-path /tmp/kics-pr \
             --output-name results \
             --exclude-paths "$KICS_EXCLUDE_PATHS" \
-            --min-severity "$KICS_MIN_SEVERITY" \
+            ${KICS_EXCLUDE_SEVERITIES:+--exclude-severities "$KICS_EXCLUDE_SEVERITIES"} \
             --disable-full-descriptions \
             --no-progress \
             --ci \
