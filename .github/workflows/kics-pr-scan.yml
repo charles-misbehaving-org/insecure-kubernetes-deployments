@@ -1,224 +1,23 @@
-# KICS IaC Security Scan — PR Diff
-#
-# Scans both the base branch and the PR branch with KICS, then posts a
-# comment on the PR listing only the *new* findings introduced by the PR.
-#
-# Setup (copy both files into your target repo):
-#   .github/workflows/kics-pr-scan.yml   ← this file
-#   .github/scripts/kics_diff.py         ← the diff/comment renderer
-#
-# Optional tuning via env vars at the top of the job:
-#   KICS_EXCLUDE_PATHS  — comma-separated globs to skip (e.g. "tests,vendor")
-#   KICS_MIN_SEVERITY   — lowest severity to report: CRITICAL HIGH MEDIUM LOW INFO TRACE
-#   KICS_EXTRA_FLAGS    — any additional `kics scan` flags
-
-name: KICS Security Scan
+name: Zagware IaC Scanner
 
 on:
   pull_request:
     types: [opened, synchronize, reopened]
 
-# Cancel in-flight runs for the same PR branch so stale results never
-# overwrite fresher ones.
 concurrency:
-  group: kics-${{ github.ref }}
+  group: zagware-iac-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
-  contents: read       # checkout
-  pull-requests: write # post PR comment
+  pull-requests: write
 
 jobs:
-  kics-diff:
-    name: KICS IaC diff
+  iac-scan:
+    name: IaC security scan
     runs-on: ubuntu-latest
-
-    env:
-      KICS_EXCLUDE_PATHS:     ".git,tests,test,vendor,node_modules"
-      KICS_EXCLUDE_SEVERITIES: ""   # e.g. "TRACE,INFO" to suppress low-noise levels
-      KICS_EXTRA_FLAGS:        ""
-
     steps:
-      # ------------------------------------------------------------------
-      # 1. Install KICS binary and queries
-      #    The binary release tarball contains only the binary itself;
-      #    queries (Rego files) live in the source repo and must be fetched
-      #    separately via a sparse git clone at the matching version tag.
-      # ------------------------------------------------------------------
-      - name: Install KICS
+      - name: Zagware IaC Scanner
+        uses: docker://davymcaleer99/zagware-iac-scan:latest
         env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          # Fetch latest release metadata once and reuse it.
-          RELEASE_JSON=$(curl -sSf \
-            -H "Authorization: Bearer $GH_TOKEN" \
-            -H "Accept: application/vnd.github+json" \
-            "https://api.github.com/repos/Checkmarx/kics/releases/latest")
-
-          TAG=$(echo "$RELEASE_JSON" | python3 -c \
-            "import json,sys; print(json.load(sys.stdin)['tag_name'])")
-
-          ASSET_URL=$(echo "$RELEASE_JSON" | python3 -c "
-          import json, sys
-          data = json.load(sys.stdin)
-          url = next(
-              (a['browser_download_url'] for a in data.get('assets', [])
-               if 'linux' in a['name'].lower()
-               and 'amd64' in a['name'].lower()
-               and a['name'].endswith('.tar.gz')),
-              None,
-          )
-          if not url:
-              sys.exit('ERROR: no linux amd64 tar.gz asset found')
-          print(url)
-          ")
-
-          echo "Installing KICS ${TAG}"
-
-          # --- Binary ---
-          curl -sSL "$ASSET_URL" -o /tmp/kics.tar.gz
-          mkdir -p /opt/kics
-          tar -xzf /tmp/kics.tar.gz -C /opt/kics
-          export PATH="/opt/kics:$PATH"
-          echo "/opt/kics" >> "$GITHUB_PATH"
-
-          # --- Queries (not bundled in the binary tarball) ---
-          # Sparse-clone only assets/queries at the exact matching tag.
-          git clone --depth=1 --filter=blob:none --sparse \
-            --branch "$TAG" \
-            https://github.com/Checkmarx/kics.git /opt/kics-queries
-          git -C /opt/kics-queries sparse-checkout set assets/queries assets/libraries
-
-          echo "KICS_QUERIES_PATH=/opt/kics-queries/assets/queries" >> "$GITHUB_ENV"
-
-          # Smoke-test
-          kics version
-          echo "Queries: $(ls /opt/kics-queries/assets/queries | wc -l) platforms loaded"
-
-
-      # ------------------------------------------------------------------
-      # 2. Check out repo for workflow scripts, then both branches for scanning
-      # ------------------------------------------------------------------
-      - name: Checkout PR branch (workspace root — for .github/scripts)
-        uses: actions/checkout@v4
-        with:
-          ref: ${{ github.sha }}
-          fetch-depth: 1
-
-      - name: Checkout base branch
-        uses: actions/checkout@v4
-        with:
-          ref: ${{ github.base_ref }}
-          path: base-branch
-          fetch-depth: 1
-
-      - name: Checkout PR branch (scan target)
-        uses: actions/checkout@v4
-        with:
-          ref: ${{ github.sha }}
-          path: pr-branch
-          fetch-depth: 1
-
-      # ------------------------------------------------------------------
-      # 3. Scan base branch
-      # ------------------------------------------------------------------
-      - name: Scan base branch
-        run: |
-          mkdir -p /tmp/kics-base
-          kics scan \
-            --path base-branch \
-            --queries-path "$KICS_QUERIES_PATH" \
-            --report-formats json \
-            --output-path /tmp/kics-base \
-            --output-name results \
-            --exclude-paths "$KICS_EXCLUDE_PATHS" \
-            ${KICS_EXCLUDE_SEVERITIES:+--exclude-severities "$KICS_EXCLUDE_SEVERITIES"} \
-            --disable-full-descriptions \
-            --no-progress \
-            --ci \
-            $KICS_EXTRA_FLAGS \
-          || true  # exit 50 = findings found; treat as success here
-
-          if [ ! -f /tmp/kics-base/results.json ]; then
-            echo "::error::Base branch KICS scan produced no JSON output — check KICS_QUERIES_PATH"
-            exit 1
-          fi
-
-      # ------------------------------------------------------------------
-      # 4. Scan PR branch
-      # ------------------------------------------------------------------
-      - name: Scan PR branch
-        run: |
-          mkdir -p /tmp/kics-pr
-          kics scan \
-            --path pr-branch \
-            --queries-path "$KICS_QUERIES_PATH" \
-            --report-formats json \
-            --output-path /tmp/kics-pr \
-            --output-name results \
-            --exclude-paths "$KICS_EXCLUDE_PATHS" \
-            ${KICS_EXCLUDE_SEVERITIES:+--exclude-severities "$KICS_EXCLUDE_SEVERITIES"} \
-            --disable-full-descriptions \
-            --no-progress \
-            --ci \
-            $KICS_EXTRA_FLAGS \
-          || true
-
-          if [ ! -f /tmp/kics-pr/results.json ]; then
-            echo "::error::PR branch KICS scan produced no JSON output — check KICS_QUERIES_PATH"
-            exit 1
-          fi
-
-      # ------------------------------------------------------------------
-      # 5. Diff by similarity_id and render the comment markdown
-      # ------------------------------------------------------------------
-      - name: Diff results
-        env:
-          BASE_REF: ${{ github.base_ref }}
-          HEAD_REF: ${{ github.head_ref }}
-        run: |
-          python3 .github/scripts/kics_diff.py \
-            /tmp/kics-base/results.json \
-            /tmp/kics-pr/results.json \
-            "$BASE_REF" \
-            "$HEAD_REF" \
-            /tmp/kics-comment.md
-
-      # ------------------------------------------------------------------
-      # 6. Post or update a single sticky comment on the PR
-      # ------------------------------------------------------------------
-      - name: Post PR comment
-        uses: actions/github-script@v7
-        with:
-          script: |
-            const fs   = require('fs');
-            const body = fs.readFileSync('/tmp/kics-comment.md', 'utf8');
-            const MARKER = '<!-- kics-security-scan -->';
-
-            // Paginate to handle PRs with many comments.
-            const existing = await github.paginate(
-              github.rest.issues.listComments,
-              {
-                owner:        context.repo.owner,
-                repo:         context.repo.repo,
-                issue_number: context.issue.number,
-              }
-            ).then(comments => comments.find(c => c.body.includes(MARKER)));
-
-            if (existing) {
-              await github.rest.issues.updateComment({
-                owner:      context.repo.owner,
-                repo:       context.repo.repo,
-                comment_id: existing.id,
-                body,
-              });
-              core.info(`Updated existing KICS comment (id ${existing.id})`);
-            } else {
-              await github.rest.issues.createComment({
-                owner:        context.repo.owner,
-                repo:         context.repo.repo,
-                issue_number: context.issue.number,
-                body,
-              });
-              core.info('Created new KICS comment');
-            }
+          GITHUB_TOKEN: ${{ github.token }}
+          PR_NUMBER:    ${{ github.event.pull_request.number }}
