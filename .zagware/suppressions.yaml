@@ -1,0 +1,7 @@
+# Zagware Scanner — Suppressions
+# Auto-managed by /zagware suppress commands
+
+- id: 0a27dc57af4978050b04a440ba17d4454c0e774d6d341eca3a4126755928eeaf
+  reason: "false positive - testing"
+  suppressed_by: "davymcaleer"
+  suppressed_at: "2026-07-29T13:12:54Z"
